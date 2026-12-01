@@ -5,6 +5,7 @@
 import { spawn } from "child_process";
 import { openSync, closeSync, statSync, unlinkSync } from "fs";
 import { join, dirname } from "path";
+import { fileURLToPath } from "url";
 import { isWorkerRunning, touchPidFile } from "./pid-manager.js";
 import { getDbPath } from "./config.js";
 import { queueOutboxItem } from "./database.js";
@@ -22,8 +23,10 @@ function getWorkerCommand(): { cmd: string; args: string[] } {
   if (isCompiled) {
     return { cmd: execPath, args: ["--worker"] };
   } else {
-    // Dev mode: use URL-based resolution for robustness
-    const cliPath = new URL("../cli.ts", import.meta.url).pathname;
+    // Dev mode: use URL-based resolution for robustness. fileURLToPath (not
+    // URL.pathname) yields a native path: no leading "/" before a Windows drive
+    // letter, and percent-encoded characters such as spaces are decoded.
+    const cliPath = fileURLToPath(new URL("../cli.ts", import.meta.url));
     return { cmd: execPath, args: ["run", cliPath, "--worker"] };
   }
 }
