@@ -38,6 +38,11 @@ function openCommandForCurrentPlatform(): string[] | null {
   if (platform() === "linux") {
     return ["xdg-open"];
   }
+  if (platform() === "win32") {
+    // Opens files and URLs with their default handler without going through
+    // cmd.exe, so characters like & in URLs are not reinterpreted.
+    return ["rundll32.exe", "url.dll,FileProtocolHandler"];
+  }
   return null;
 }
 
@@ -172,7 +177,7 @@ mediaCommand
 
     const openCommand = openCommandForCurrentPlatform();
     if (!openCommand) {
-      outputError("lb media open is only supported on macOS and Linux.");
+      outputError("lb media open is only supported on macOS, Linux, and Windows.");
       process.exit(1);
     }
 
