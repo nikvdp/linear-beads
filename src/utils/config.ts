@@ -282,7 +282,9 @@ function resolveRepoBindingVersionFromLayers(
  */
 export function findGitRootDir(): string | null {
   let dir = process.cwd();
-  while (dir !== "/") {
+  // Stop at the filesystem root ("/" on POSIX, "C:\" on Windows), where
+  // dirname() returns its input unchanged.
+  while (true) {
     const gitPath = join(dir, ".git");
     if (existsSync(gitPath)) {
       // Check if this is a worktree ( .git is a file, not directory)
@@ -300,9 +302,12 @@ export function findGitRootDir(): string | null {
       }
       return dir;
     }
-    dir = join(dir, "..");
+    const parent = dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+    dir = parent;
   }
-  return null;
 }
 
 /**
