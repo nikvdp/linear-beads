@@ -8,6 +8,7 @@ import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { isWorkerRunning, touchPidFile } from "./pid-manager.js";
 import { getDbPath } from "./config.js";
+import { isCompiledBinary } from "./runtime.js";
 import { queueOutboxItem } from "./database.js";
 import type { OutboxItem } from "../types.js";
 
@@ -18,7 +19,7 @@ const SPAWN_LOCK_TTL_MS = 5000;
  */
 function getWorkerCommand(): { cmd: string; args: string[] } {
   const execPath = process.execPath;
-  const isCompiled = execPath.endsWith("/lb") || execPath.endsWith("\\lb.exe");
+  const isCompiled = isCompiledBinary(execPath);
 
   if (isCompiled) {
     return { cmd: execPath, args: ["--worker"] };
