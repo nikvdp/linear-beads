@@ -1,6 +1,6 @@
-import { spawn } from "child_process";
-import { closeSync, mkdirSync, openSync, writeSync } from "fs";
-import { dirname, join } from "path";
+import { execFileSync, spawn } from "child_process";
+import { closeSync, existsSync, mkdirSync, openSync, writeSync } from "fs";
+import { dirname, join, resolve } from "path";
 import type { AgentRun, Issue } from "../types.js";
 import {
   getAutoAgentTemplate,
@@ -12,6 +12,55 @@ import {
   getCurrentAgentHandle,
   resolveIssueLocalId,
 } from "./database.js";
+
+let cachedPosixShell: string | null = null;
+
+/**
+ * Locate the POSIX shell used to run agent command templates.
+ *
+ * Templates are rendered with POSIX single-quote quoting, so they need a real
+ * sh rather than cmd.exe or PowerShell. On Windows there is no /bin/sh; use
+ * sh from PATH, or else the sh.exe that ships with Git for Windows (found via
+ * `git --exec-path`, e.g. C:/Program Files/Git/mingw64/libexec/git-core).
+ */
+export function resolvePosixShell(): string {
+  if (process.platform !== "win32") {
+    return "/bin/sh";
+  }
+  if (cachedPosixShell) {
+    return cachedPosixShell;
+  }
+
+  const fromPath = Bun.which("sh");
+  if (fromPath) {
+    cachedPosixShell = fromPath;
+    return fromPath;
+  }
+
+  try {
+    const gitExecPath = execFileSync("git", ["--exec-path"], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    }).trim();
+    const gitInstallRoot = resolve(gitExecPath, "..", "..", "..");
+    for (const candidate of [
+      join(gitInstallRoot, "bin", "sh.exe"),
+      join(gitInstallRoot, "usr", "bin", "sh.exe"),
+    ]) {
+      if (existsSync(candidate)) {
+        cachedPosixShell = candidate;
+        return candidate;
+      }
+    }
+  } catch {
+    // git missing or unexpected layout; fall through to the error below.
+  }
+
+  throw new Error(
+    "lb auto needs a POSIX shell (sh) to run agent commands. On Windows, install Git for Windows or put sh.exe on PATH."
+  );
+}
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
@@ -64,6 +113,7 @@ export function spawnAgentRun(
   mkdirSync(runsDir, { recursive: true });
 
   const invocation = buildAgentInvocation(options);
+  const shell = resolvePosixShell();
   const ticketId = options.issue.linear_identifier || options.issue.id;
   const logFd = openSync(options.logPath, "a");
   writeSync(
@@ -73,9 +123,10 @@ export function spawnAgentRun(
 
   const child = (() => {
     try {
-      const spawned = spawn("/bin/sh", ["-c", invocation], {
+      const spawned = spawn(shell, ["-c", invocation], {
         cwd: options.workdir,
         detached: true,
+        windowsHide: true,
         stdio: ["ignore", logFd, logFd],
         env: options.worker ? { ...process.env, LB_WORKER: options.worker } : process.env,
       });
