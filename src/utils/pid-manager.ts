@@ -118,6 +118,11 @@ function looksLikeWorkerCommand(command: string): boolean {
 }
 
 function getProcessCwd(pid: number): string | null {
+  if (process.platform === "win32") {
+    // Windows exposes no supported way to read another process's cwd.
+    return null;
+  }
+
   try {
     if (process.platform === "linux") {
       return readlinkSync(`/proc/${pid}/cwd`);
@@ -223,12 +228,73 @@ export function parseWorkerProcessTable(
   return workers.sort((left, right) => left.pid - right.pid);
 }
 
+/**
+ * Format seconds the way `ps -o etime=` does: [[dd-]hh:]mm:ss.
+ */
+export function formatElapsedSeconds(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const clock = `${pad(minutes)}:${pad(secs)}`;
+  if (days > 0) {
+    return `${days}-${pad(hours)}:${clock}`;
+  }
+  return hours > 0 ? `${pad(hours)}:${clock}` : clock;
+}
+
+/**
+ * Convert "pid ppid elapsedSeconds command" rows (from the Windows process
+ * listing) into the `ps -axo pid=,ppid=,etime=,command=` table format.
+ */
+export function windowsProcessRowsToPsTable(rows: string): string {
+  const lines: string[] = [];
+  for (const rawLine of rows.split(/\r?\n/)) {
+    const match = rawLine.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
+    if (!match) {
+      continue;
+    }
+    const elapsed = formatElapsedSeconds(Number.parseInt(match[3], 10));
+    lines.push(`${match[1]} ${match[2]} ${elapsed} ${match[4].trim()}`);
+  }
+  return lines.join("\n");
+}
+
+// Windows has no ps; list candidate worker processes through CIM instead.
+const WINDOWS_PROCESS_LIST_SCRIPT = [
+  "$now = Get-Date",
+  "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%--worker%'\" |",
+  "ForEach-Object {",
+  "  $age = if ($_.CreationDate) { [int64]($now - $_.CreationDate).TotalSeconds } else { 0 }",
+  "  '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $age, $_.CommandLine",
+  "}",
+].join("\n");
+
+function listProcessTable(): string {
+  if (process.platform === "win32") {
+    const rows = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PROCESS_LIST_SCRIPT],
+      {
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      }
+    );
+    return windowsProcessRowsToPsTable(rows);
+  }
+
+  return execFileSync("ps", ["-axo", "pid=,ppid=,etime=,command="], {
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+}
+
 export function inspectWorkerProcesses(): WorkerProcessInfo[] {
   try {
-    const output = execFileSync("ps", ["-axo", "pid=,ppid=,etime=,command="], {
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    const output = listProcessTable();
     return parseWorkerProcessTable(output, {
       trackedPid: getWorkerPidFromFile(),
     });
