@@ -4,7 +4,7 @@
 
 import { Command } from "commander";
 import { existsSync, mkdirSync, writeFileSync, renameSync, readFileSync } from "fs";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import { createHash } from "crypto";
 import { getDbPath } from "../utils/config.js";
 import { getCachedIssues, getDependencies } from "../utils/database.js";
@@ -95,7 +95,7 @@ export const exportCommand = new Command("export")
 
     try {
       const dbPath = getDbPath();
-      const outputPath = output.startsWith("/") ? output : join(process.cwd(), output);
+      const outputPath = resolve(output);
       const outputDir = dirname(outputPath);
 
       if (!existsSync(outputDir)) {
