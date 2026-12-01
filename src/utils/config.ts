@@ -11,7 +11,7 @@
  */
 
 import type { HttpsLbCliDevConfigSchemaJson as ConfigTypes } from "../types/config.generated.js";
-import { join, dirname, resolve } from "path";
+import { basename, join, dirname, resolve } from "path";
 import { homedir } from "os";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { parse as parseJsonc } from "jsonc-parser";
@@ -330,9 +330,9 @@ function getRepoNameFromHeuristic(): string {
       // Fall through to directory name
     }
     // Use directory name
-    return gitRoot.split("/").pop() || "unknown";
+    return basename(gitRoot) || "unknown";
   }
-  return process.cwd().split("/").pop() || "unknown";
+  return basename(process.cwd()) || "unknown";
 }
 
 /**
