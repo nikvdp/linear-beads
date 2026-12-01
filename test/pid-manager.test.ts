@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
+  formatElapsedSeconds,
   isProcessAlive,
   parseElapsedSeconds,
   parseWorkerProcessTable,
   reapZombieWorkerProcesses,
+  windowsProcessRowsToPsTable,
   type WorkerProcessInfo,
 } from "../src/utils/pid-manager.js";
 
@@ -35,6 +37,34 @@ describe("pid manager worker inspection", () => {
     expect(parseElapsedSeconds("01:02:03")).toBe(3723);
     expect(parseElapsedSeconds("2-03:04:05")).toBe(183845);
     expect(parseElapsedSeconds("bad")).toBe(0);
+  });
+
+  test("formatElapsedSeconds round-trips through parseElapsedSeconds", () => {
+    expect(formatElapsedSeconds(5)).toBe("00:05");
+    expect(formatElapsedSeconds(3 * 3600 + 4 * 60 + 5)).toBe("03:04:05");
+    expect(formatElapsedSeconds(2 * 86400 + 3 * 3600 + 4 * 60 + 5)).toBe("2-03:04:05");
+    for (const seconds of [0, 59, 61, 3599, 3601, 86399, 90061]) {
+      expect(parseElapsedSeconds(formatElapsedSeconds(seconds))).toBe(seconds);
+    }
+  });
+
+  test("windowsProcessRowsToPsTable feeds Windows process rows to the ps parser", () => {
+    const table = windowsProcessRowsToPsTable(
+      [
+        "4242 100 900 C:\\Users\\me\\.bun\\bin\\bun.exe run C:\\lb\\src\\cli.ts --worker  ",
+        "4343 100 12 C:\\tools\\lb-windows-x64.exe --worker",
+        "",
+        "garbage line",
+      ].join("\r\n")
+    );
+    const workers = parseWorkerProcessTable(table, { cwdResolver: () => null });
+
+    expect(workers.map((worker) => [worker.pid, worker.elapsedSeconds])).toEqual([
+      [4242, 900],
+      [4343, 12],
+    ]);
+    expect(workers[0].zombieCandidate).toBe(true);
+    expect(workers[1].zombieCandidate).toBe(false);
   });
 
   test("parseWorkerProcessTable recognizes released worker command shapes and stale tracking", () => {

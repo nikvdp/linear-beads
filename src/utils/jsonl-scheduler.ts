@@ -4,6 +4,7 @@
  */
 
 import { spawn } from "child_process";
+import { isCompiledBinary } from "./runtime.js";
 
 const DISABLED =
   process.argv.at(-1) === "--worker" || process.argv.at(-1) === "--export-worker";
@@ -21,7 +22,7 @@ function spawnExportWorker(): void {
 
   try {
     const execPath = process.execPath;
-    const isCompiled = execPath.endsWith("/lb") || execPath.endsWith("\\lb.exe");
+    const isCompiled = isCompiledBinary(execPath);
 
     let cmd: string;
     let args: string[];

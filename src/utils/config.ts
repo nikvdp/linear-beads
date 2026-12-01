@@ -11,7 +11,7 @@
  */
 
 import type { HttpsLbCliDevConfigSchemaJson as ConfigTypes } from "../types/config.generated.js";
-import { join, dirname } from "path";
+import { basename, join, dirname, resolve } from "path";
 import { homedir } from "os";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { parse as parseJsonc } from "jsonc-parser";
@@ -72,14 +72,11 @@ function getMainRepoRoot(dir: string = process.cwd()): string | null {
     }).trim();
 
     if (gitCommonDir) {
-      // git-common-dir returns path to .git directory, parent is the repo root
-      // Handle relative paths (git returns relative paths when in worktrees)
-      if (gitCommonDir.startsWith("/")) {
-        return dirname(gitCommonDir);
-      } else {
-        // Relative path - resolve from current directory
-        return dirname(join(dir, gitCommonDir));
-      }
+      // git-common-dir returns path to .git directory, parent is the repo root.
+      // It is relative in the main checkout (".git") and absolute in worktrees;
+      // on Windows the absolute form is "C:/...", so use resolve() rather than
+      // a "/" prefix check.
+      return dirname(resolve(dir, gitCommonDir));
     }
   } catch {
     // Not in a git repo or git not available
@@ -285,7 +282,9 @@ function resolveRepoBindingVersionFromLayers(
  */
 export function findGitRootDir(): string | null {
   let dir = process.cwd();
-  while (dir !== "/") {
+  // Stop at the filesystem root ("/" on POSIX, "C:\" on Windows), where
+  // dirname() returns its input unchanged.
+  while (true) {
     const gitPath = join(dir, ".git");
     if (existsSync(gitPath)) {
       // Check if this is a worktree ( .git is a file, not directory)
@@ -303,9 +302,12 @@ export function findGitRootDir(): string | null {
       }
       return dir;
     }
-    dir = join(dir, "..");
+    const parent = dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+    dir = parent;
   }
-  return null;
 }
 
 /**
@@ -328,9 +330,9 @@ function getRepoNameFromHeuristic(): string {
       // Fall through to directory name
     }
     // Use directory name
-    return gitRoot.split("/").pop() || "unknown";
+    return basename(gitRoot) || "unknown";
   }
-  return process.cwd().split("/").pop() || "unknown";
+  return basename(process.cwd()) || "unknown";
 }
 
 /**

@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Issue } from "../src/types.js";
 import { setRuntimeOverrides } from "../src/utils/config.js";
-import { buildAgentInvocation, renderTemplate } from "../src/utils/agent-runner.js";
+import {
+  buildAgentInvocation,
+  renderTemplate,
+  resolvePosixShell,
+} from "../src/utils/agent-runner.js";
 
 const issue: Issue = {
   id: "LIN-123",
@@ -21,7 +25,7 @@ describe("agent command templating", () => {
   test("single-quotes substituted values so shell syntax stays inert", () => {
     const value = "spaces ' $(printf hacked) `printf hacked`";
     const command = renderTemplate("printf %s {prompt}", { prompt: value });
-    const result = Bun.spawnSync(["/bin/sh", "-c", command], {
+    const result = Bun.spawnSync([resolvePosixShell(), "-c", command], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -49,7 +53,7 @@ describe("agent command templating", () => {
       logPath: "/tmp/run.log",
       agentName: "echo",
     });
-    const result = Bun.spawnSync(["/bin/sh", "-c", invocation], { stdout: "pipe" });
+    const result = Bun.spawnSync([resolvePosixShell(), "-c", invocation], { stdout: "pipe" });
     const prompt = result.stdout.toString();
 
     expect(prompt).toContain("Handle 'LIN-123'");

@@ -15,12 +15,14 @@ export interface PackagedSkill {
 }
 
 function parseFrontmatterValue(markdown: string, key: string): string {
-  const match = markdown.match(/^---\n([\s\S]*?)\n---/);
+  // Tolerate CRLF: Windows checkouts with core.autocrlf=true rewrite the
+  // bundled SKILL.md files with \r\n line endings.
+  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) {
     throw new Error(`Missing frontmatter in packaged skill for key '${key}'.`);
   }
 
-  const line = match[1].split("\n").find((entry) => entry.startsWith(`${key}:`));
+  const line = match[1].split(/\r?\n/).find((entry) => entry.startsWith(`${key}:`));
 
   if (!line) {
     throw new Error(`Missing frontmatter key '${key}' in packaged skill.`);

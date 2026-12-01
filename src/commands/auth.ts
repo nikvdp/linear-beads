@@ -209,13 +209,18 @@ function showConfig(): void {
  */
 function findGitRoot(): string | null {
   let dir = process.cwd();
-  while (dir !== "/") {
+  // Stop at the filesystem root ("/" on POSIX, "C:\" on Windows), where
+  // dirname() returns its input unchanged.
+  while (true) {
     if (existsSync(join(dir, ".git"))) {
       return dir;
     }
-    dir = dirname(dir);
+    const parent = dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+    dir = parent;
   }
-  return null;
 }
 
 /**
