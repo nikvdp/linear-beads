@@ -35,6 +35,8 @@ import {
   resolveIssueLocalId,
   updateMailMessageSyncStatus,
   queueOutboxItem,
+  findOrphanedPendingIssueComments,
+  updateIssueCommentSyncStatus,
 } from "./database.js";
 import {
   createIssue,
@@ -48,7 +50,9 @@ import {
   deleteRelation,
   addComment,
   findIssueBySyncKey,
+  fetchIssueComments,
 } from "./issue-backend.js";
+import { isLocalOnly } from "./config.js";
 import { getMailBackendAdapter } from "./mail-backend.js";
 import { toCanonicalLocalDescription } from "./linear.js";
 import {
@@ -782,9 +786,19 @@ export function getOutboxItemEndpointNames(item: OutboxItem): string[] {
   }
 }
 
-function isPermanentEntityError(errorMessage: string): boolean {
+export function isPermanentEntityError(errorMessage: string): boolean {
   const msg = errorMessage.toLowerCase();
-  return msg.includes("entity not found") || msg.includes("entity is trashed");
+  return (
+    msg.includes("entity not found") ||
+    msg.includes("entity is trashed") ||
+    // A bare handle can never resolve to a Linear user (vs an email
+    // address); the failure is local and the request is never sent.
+    msg.includes("user not found") ||
+    // Scope denials: the key lacks the scope and a retry cannot grant it.
+    msg.includes("invalid scope") ||
+    msg.includes("write required") ||
+    (msg.includes("403") && msg.includes("scope"))
+  );
 }
 
 export function isIdempotentOutboxSuccessError(
@@ -800,11 +814,70 @@ export function isIdempotentOutboxSuccessError(
   );
 }
 
+/**
+ * A comment can be `pending` locally while its outbox row is gone
+ * (dropped as permanent, or the two writes were never committed
+ * together). No processor pass will ever retry it, and the normal
+ * cache path only reconciles a pending row when a matching REMOTE
+ * comment exists — which can never happen for a delivery that never
+ * happened. Silence is the worst outcome: re-queue the delivery, or,
+ * if the comment actually landed remotely, mark it synced.
+ */
+export async function reconcileOrphanedPendingComments(
+  options: {
+    cutoffIso?: string;
+    fetchRemote?: (issueId: string) => Promise<{ body: string; parent_id?: string | null }[]>;
+  } = {}
+): Promise<{
+  synced: number;
+  requeued: number;
+}> {
+  if (isLocalOnly()) {
+    return { synced: 0, requeued: 0 };
+  }
+  const cutoff = options.cutoffIso ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const fetchRemote = options.fetchRemote ?? fetchIssueComments;
+  const orphans = findOrphanedPendingIssueComments(cutoff);
+  let synced = 0;
+  let requeued = 0;
+  for (const comment of orphans) {
+    let remoteMatch = false;
+    try {
+      const remoteComments = await fetchRemote(comment.issue_id);
+      remoteMatch = remoteComments.some(
+        (remote) =>
+          remote.body === comment.body && (remote.parent_id ?? null) === (comment.parent_id ?? null)
+      );
+    } catch {
+      // Remote unreachable this pass — leave the row pending; the next
+      // sync retries the reconciliation rather than double-posting.
+      continue;
+    }
+    if (remoteMatch) {
+      updateIssueCommentSyncStatus(comment.id, "synced");
+      synced++;
+      continue;
+    }
+    queueOutboxItem(
+      "comment_create",
+      {
+        issueId: comment.issue_id,
+        parentId: comment.parent_id ?? undefined,
+        body: comment.body,
+      },
+      comment.issue_id
+    );
+    requeued++;
+  }
+  return { synced, requeued };
+}
+
 export async function processOutboxQueue(
   teamId: string,
   options: { propagateParent?: boolean } = {}
 ): Promise<{ success: number; failed: number; deferred: number; remoteProcessed: number }> {
   repairSelfReferentialDependencies();
+  await reconcileOrphanedPendingComments();
   const items = getPendingOutboxItems();
   const pendingCreateLocalIds = new Set(
     items
