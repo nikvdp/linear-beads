@@ -1793,6 +1793,48 @@ export function removeMatchingCommentCreateOutbox(params: {
   return runWithBusyRetry(() => removeMatchingCommentCreateOutboxRows(db, params));
 }
 
+/**
+ * Pending comments older than the cutoff with no matching queued
+ * comment_create outbox row — the "orphaned pending" state: a delivery
+ * promise whose queue row vanished (dropped or never committed), so no
+ * processor pass will ever retry it.
+ */
+export function findOrphanedPendingIssueComments(cutoffIso: string): IssueComment[] {
+  const db = getDatabase();
+  return runWithBusyRetry(
+    () =>
+      db
+        .prepare(
+          `SELECT c.* FROM issue_comments c
+         WHERE c.sync_status = 'pending'
+           AND c.created_at < ?
+           AND NOT EXISTS (
+             SELECT 1 FROM outbox o
+             WHERE o.operation = 'comment_create'
+               AND json_extract(o.payload, '$.issueId') = c.issue_id
+               AND json_extract(o.payload, '$.body') = c.body
+               AND json_extract(o.payload, '$.parentId') IS c.parent_id
+           )
+         ORDER BY c.created_at`
+        )
+        .all(cutoffIso) as IssueComment[]
+  );
+}
+
+export function updateIssueCommentSyncStatus(
+  id: string,
+  syncStatus: "pending" | "synced" | "failed"
+): void {
+  const db = getDatabase();
+  runWithBusyRetry(() => {
+    db.prepare(
+      `UPDATE issue_comments
+         SET sync_status = ?, updated_at = ?
+         WHERE id = ?`
+    ).run(syncStatus, new Date().toISOString(), id);
+  });
+}
+
 export function createLocalIssueComment(params: {
   issueId: string;
   body: string;
@@ -4103,9 +4145,7 @@ export function createAgentRun(input: {
 
 export function updateAgentRun(
   id: string,
-  updates: Partial<
-    Pick<AgentRun, "pid" | "status" | "ended_at" | "log_path" | "workdir">
-  >
+  updates: Partial<Pick<AgentRun, "pid" | "status" | "ended_at" | "log_path" | "workdir">>
 ): void {
   const entries = Object.entries(updates);
   if (entries.length === 0) return;
@@ -4122,18 +4162,18 @@ export function updateAgentRun(
   const db = getDatabase();
 
   runWithBusyRetry(() => {
-    db.run(
-      `UPDATE agent_runs SET ${assignments.join(", ")}, updated_at = ? WHERE id = ?`,
-      [...values, nowIso(), id]
-    );
+    db.run(`UPDATE agent_runs SET ${assignments.join(", ")}, updated_at = ? WHERE id = ?`, [
+      ...values,
+      nowIso(),
+      id,
+    ]);
   });
 }
 
 export function getAgentRun(id: string): AgentRun | null {
   const db = getDatabase();
   const row = runWithBusyRetry(
-    () =>
-      db.query("SELECT * FROM agent_runs WHERE id = ? LIMIT 1").get(id) as AgentRunRow | null
+    () => db.query("SELECT * FROM agent_runs WHERE id = ? LIMIT 1").get(id) as AgentRunRow | null
   );
   return row ? mapAgentRun(row) : null;
 }
