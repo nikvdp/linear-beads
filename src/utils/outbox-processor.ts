@@ -35,6 +35,8 @@ import {
   resolveIssueLocalId,
   updateMailMessageSyncStatus,
   queueOutboxItem,
+  findIssueCommentByBody,
+  updateIssueCommentSyncStatus,
 } from "./database.js";
 import {
   createIssue,
@@ -913,6 +915,28 @@ export async function processOutboxQueue(
       success++;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
+      if (item.operation === "comment_create") {
+        // MG-2732: a failed comment push must be visible on the comment row
+        // itself (`lb comment list` shows [failed]) — never a silent drop
+        // that leaves a pending row nobody can distinguish from "queued".
+        const commentPayload = claimedResolution.resolvedPayload as {
+          issueId?: unknown;
+          body?: unknown;
+          parentId?: unknown;
+        };
+        if (typeof commentPayload.issueId === "string" && typeof commentPayload.body === "string") {
+          const pendingComment = findIssueCommentByBody({
+            issueId: commentPayload.issueId,
+            body: commentPayload.body,
+            parentId:
+              typeof commentPayload.parentId === "string" ? commentPayload.parentId : undefined,
+            syncStatus: "pending",
+          });
+          if (pendingComment) {
+            updateIssueCommentSyncStatus(pendingComment.id, "failed");
+          }
+        }
+      }
       if (
         (isPermanentEntityError(errorMsg) && item.operation !== "create") ||
         isIdempotentOutboxSuccessError(item.operation, errorMsg)

@@ -71,6 +71,27 @@ function formatCommentLine(comment: IssueComment): string {
   return `${comment.created_at}${status} ${author}${body}`;
 }
 
+/**
+ * MG-2732: the add/reply success line must reflect the comment's ACTUAL
+ * sync status after the outbox pass. "Commented on …" alone reads as a
+ * delivery receipt; on a failed or still-pending push that claim is false.
+ * Returns the human line, or null when the comment failed (caller exits 1).
+ */
+export function formatCommentWriteResult(
+  verb: "Commented" | "Replied",
+  displayId: string,
+  comment: IssueComment
+): string | null {
+  if (comment.sync_status === "failed") {
+    return null;
+  }
+  const statusNote =
+    comment.sync_status === "synced"
+      ? "(synced)"
+      : "(pending — NOT yet on Linear; verify with `lb comment list`)";
+  return `${verb} on ${displayId}: ${comment.id} ${statusNote}`;
+}
+
 function findMatchingComment(
   comments: IssueComment[],
   params: { body: string; parentId?: string }
@@ -192,7 +213,16 @@ async function writeComment(params: {
     resolvedId
   );
   ensureOutboxProcessed();
-  return newPending;
+  // MG-2732: re-read the row after the outbox pass — the object created
+  // above is always "pending" in memory even when the worker just synced
+  // (or failed) it. The caller must report the fresh status, never the
+  // optimistic one.
+  const fresh = findIssueCommentByBody({
+    issueId: resolvedId,
+    parentId: params.parentId,
+    body: params.body,
+  });
+  return fresh ?? newPending;
 }
 
 export const commentCommand = new Command("comment")
@@ -266,7 +296,19 @@ export const commentCommand = new Command("comment")
           if (options.json) {
             output(JSON.stringify([comment], null, 2));
           } else {
-            output(`Commented on ${getDisplayId(resolveIssueId(id))}: ${comment.id}`);
+            const line = formatCommentWriteResult(
+              "Commented",
+              getDisplayId(resolveIssueId(id)),
+              comment
+            );
+            if (line === null) {
+              console.error(
+                `Failed to sync comment on ${getDisplayId(resolveIssueId(id))}: ${comment.id} — ` +
+                  `marked [failed]; see \`lb doctor\` for the outbox error.`
+              );
+              process.exit(1);
+            }
+            output(line);
           }
         } catch (error) {
           console.error("Error:", error instanceof Error ? error.message : error);
@@ -302,7 +344,19 @@ export const commentCommand = new Command("comment")
             if (options.json) {
               output(JSON.stringify([comment], null, 2));
             } else {
-              output(`Replied on ${getDisplayId(resolveIssueId(id))}: ${comment.id}`);
+              const line = formatCommentWriteResult(
+                "Replied",
+                getDisplayId(resolveIssueId(id)),
+                comment
+              );
+              if (line === null) {
+                console.error(
+                  `Failed to sync reply on ${getDisplayId(resolveIssueId(id))}: ${comment.id} — ` +
+                    `marked [failed]; see \`lb doctor\` for the outbox error.`
+                );
+                process.exit(1);
+              }
+              output(line);
             }
           } catch (error) {
             console.error("Error:", error instanceof Error ? error.message : error);
