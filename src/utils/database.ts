@@ -1793,6 +1793,26 @@ export function removeMatchingCommentCreateOutbox(params: {
   return runWithBusyRetry(() => removeMatchingCommentCreateOutboxRows(db, params));
 }
 
+/**
+ * Flip a local comment row's sync status in place (MG-2732): the outbox
+ * worker is the only writer that knows whether a queued comment actually
+ * reached Linear, and `lb comment list` surfaces this field.
+ */
+export function updateIssueCommentSyncStatus(
+  id: string,
+  syncStatus: IssueComment["sync_status"]
+): void {
+  if (!syncStatus) return;
+  const db = getDatabase();
+  runWithBusyRetry(() => {
+    db.prepare(
+      `UPDATE issue_comments
+         SET sync_status = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(syncStatus, new Date().toISOString(), id);
+  });
+}
+
 export function createLocalIssueComment(params: {
   issueId: string;
   body: string;
@@ -4103,9 +4123,7 @@ export function createAgentRun(input: {
 
 export function updateAgentRun(
   id: string,
-  updates: Partial<
-    Pick<AgentRun, "pid" | "status" | "ended_at" | "log_path" | "workdir">
-  >
+  updates: Partial<Pick<AgentRun, "pid" | "status" | "ended_at" | "log_path" | "workdir">>
 ): void {
   const entries = Object.entries(updates);
   if (entries.length === 0) return;
@@ -4122,18 +4140,18 @@ export function updateAgentRun(
   const db = getDatabase();
 
   runWithBusyRetry(() => {
-    db.run(
-      `UPDATE agent_runs SET ${assignments.join(", ")}, updated_at = ? WHERE id = ?`,
-      [...values, nowIso(), id]
-    );
+    db.run(`UPDATE agent_runs SET ${assignments.join(", ")}, updated_at = ? WHERE id = ?`, [
+      ...values,
+      nowIso(),
+      id,
+    ]);
   });
 }
 
 export function getAgentRun(id: string): AgentRun | null {
   const db = getDatabase();
   const row = runWithBusyRetry(
-    () =>
-      db.query("SELECT * FROM agent_runs WHERE id = ? LIMIT 1").get(id) as AgentRunRow | null
+    () => db.query("SELECT * FROM agent_runs WHERE id = ? LIMIT 1").get(id) as AgentRunRow | null
   );
   return row ? mapAgentRun(row) : null;
 }

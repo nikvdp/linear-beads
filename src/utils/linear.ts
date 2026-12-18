@@ -2320,8 +2320,7 @@ export async function resolveWorkflowState(
   const client: GraphqlRequestClient =
     options.client || (getGraphQLClient() as unknown as GraphqlRequestClient);
 
-  let states =
-    options.forceRefresh ? [] : getCachedWorkflowStates(teamId);
+  let states = options.forceRefresh ? [] : getCachedWorkflowStates(teamId);
   if (states.length === 0) {
     states = await fetchWorkflowStates(teamId, { client });
     cacheWorkflowStates(teamId, states);
@@ -2364,15 +2363,11 @@ export async function resolveWorkflowState(
     }
 
     const availableStates = freshStates.map((s) => s.name).join(", ");
-    throw new Error(
-      `Invalid status '${statusInput}'. Available states: ${availableStates}`
-    );
+    throw new Error(`Invalid status '${statusInput}'. Available states: ${availableStates}`);
   }
 
   const availableStates = states.map((s) => s.name).join(", ");
-  throw new Error(
-    `Invalid status '${statusInput}'. Available states: ${availableStates}`
-  );
+  throw new Error(`Invalid status '${statusInput}'. Available states: ${availableStates}`);
 }
 
 /**
@@ -3253,12 +3248,18 @@ export async function createIssue(params: {
  */
 function isStaleWorkflowStateError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  const clientError = error as { response?: { errors?: Array<{ extensions?: Record<string, unknown> }> } };
+  const clientError = error as {
+    response?: { errors?: Array<{ extensions?: Record<string, unknown> }> };
+  };
   const errors = clientError.response?.errors;
   if (!errors || !Array.isArray(errors)) return false;
   return errors.some((err) => {
-    const code = String(err.extensions?.code || "").replace(/_/g, "").toUpperCase();
-    const type = String(err.extensions?.type || "").replace(/_/g, "").toUpperCase();
+    const code = String(err.extensions?.code || "")
+      .replace(/_/g, "")
+      .toUpperCase();
+    const type = String(err.extensions?.type || "")
+      .replace(/_/g, "")
+      .toUpperCase();
     return code === "ENTITYNOTFOUND" || type === "ENTITYNOTFOUND" || type === "NOTFOUND";
   });
 }
@@ -3914,7 +3915,17 @@ export async function addComment(
   parentId?: string
 ): Promise<IssueComment> {
   const client = getGraphQLClient();
-  const issueUuid = (await resolveIssueId(issueId)) || issueId;
+  const issueUuid = await resolveIssueId(issueId);
+  if (!issueUuid) {
+    // Never pass an unresolved id to commentCreate: Linear answers
+    // "Entity not found: Issue" for identifiers/archived issues, which the
+    // outbox used to classify as a permanent success and drop silently
+    // (MG-2732). Fail with a message that says what actually happened.
+    throw new Error(
+      `Cannot comment on issue "${issueId}": not found or not visible to this key ` +
+        `(archived, deleted, or outside this token's scope).`
+    );
+  }
 
   const mutation = `
     mutation CreateComment($input: CommentCreateInput!) {
